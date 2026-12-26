@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Go 1.27.5 (fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and GO-2026-7052 in
+  `encoding/json`, `net/http` and `net/http/internal/http2`): every module and `go.work` declare
+  `go 1.27.5`; consumers need Go >= 1.27.5.
+- `golang.org/x/net` v0.65.0 (fixes GO-2026-7051 and GO-2026-7052), with
+  `golang.org/x/crypto` v0.61.0, `golang.org/x/sys` v0.51.0 and `golang.org/x/text` v0.45.0.
+
 ## [v0.18.0] — 2026-11-14
 
 ### Added

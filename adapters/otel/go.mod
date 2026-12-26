@@ -1,6 +1,6 @@
 module github.com/JLugagne/egauth/adapters/otel
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/JLugagne/egauth v0.18.0
