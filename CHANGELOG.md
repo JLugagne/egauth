@@ -13,7 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `encoding/json`, `net/http` and `net/http/internal/http2`): every module and `go.work` declare
   `go 1.27.5`; consumers need Go >= 1.27.5.
 - `golang.org/x/net` v0.65.0 (fixes GO-2026-7051 and GO-2026-7052), with
-  `golang.org/x/crypto` v0.61.0, `golang.org/x/sys` v0.51.0 and `golang.org/x/text` v0.45.0.
+  `golang.org/x/crypto` v0.62.0, `golang.org/x/sys` v0.51.0 and `golang.org/x/text` v0.45.0.
+
+### Changed
+
+- `adapters/otel` and `adapters/pgx`: OpenTelemetry v1.48.0.
+- Tooling: `actions/upload-pages-artifact` v5.0.1.
 
 ## [v0.18.0] — 2026-11-14
 
