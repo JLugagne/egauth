@@ -1,0 +1,30 @@
+name: Dependabot auto-merge
+
+# Enables GitHub auto-merge on Dependabot pull requests. The PR is merged as soon as the required
+# status checks configured on `main` pass (see RELEASING.md, "Branch protection on main").
+# pull_request_target is used because Dependabot PRs only receive a read-only token on
+# pull_request; this workflow never checks out or executes PR-controlled code.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  auto-merge:
+    name: Enable auto-merge for Dependabot PRs
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Enable auto-merge (squash)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash --delete-branch "$PR_URL"

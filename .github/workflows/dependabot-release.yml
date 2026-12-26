@@ -1,0 +1,183 @@
+name: Dependabot release
+
+# After a Dependabot PR is merged into main, cut the next patch release automatically:
+# bump VERSION, sync the adapter pins and consumer-smoke pin, move CHANGELOG [Unreleased]
+# to the dated release section, commit, sign and verify the annotated core tag, push the
+# commit and tag, and create the GitHub release.
+#
+# Requirements (GitHub repository settings, see RELEASING.md):
+#   - secret RELEASE_SIGNING_PRIVATE_KEY: the release SSH signing private key (unencrypted)
+#   - secret RELEASE_SIGNING_PUBKEY: the matching allowed_signers line (already used by
+#     release-verify.yml)
+#   - optional secret RELEASE_AUTOMATION_TOKEN: a maintainer token allowed to bypass main
+#     branch protection and the tag ruleset; falls back to GITHUB_TOKEN when absent.
+
+on:
+  push:
+    branches: [ "main" ]
+
+# Serialize releases so concurrent Dependabot merges do not compute the same version.
+concurrency:
+  group: dependabot-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Tag and publish the Dependabot patch release
+    if: startsWith(github.event.head_commit.message, 'build(deps')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_AUTOMATION_TOKEN || github.token }}
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+          cache: true
+
+      - name: Configure signed commits and tags
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_PRIVATE_KEY }}
+          SIGNING_PUBKEY: ${{ secrets.RELEASE_SIGNING_PUBKEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SIGNING_KEY:-}" ]; then
+            echo "::error::RELEASE_SIGNING_PRIVATE_KEY secret is not set; cannot sign the release tag"
+            exit 1
+          fi
+          if [ -z "${SIGNING_PUBKEY:-}" ]; then
+            echo "::error::RELEASE_SIGNING_PUBKEY secret is not set; cannot configure allowed signers"
+            exit 1
+          fi
+
+          key_file="$RUNNER_TEMP/release_signing_key"
+          pub_file="$RUNNER_TEMP/release_signing_key.pub"
+          allowed_signers="$RUNNER_TEMP/allowed_signers"
+
+          install -m 600 /dev/null "$key_file"
+          printf '%s\n' "$SIGNING_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          ssh-keygen -y -f "$key_file" > "$pub_file"
+          printf '%s\n' "$SIGNING_PUBKEY" > "$allowed_signers"
+
+          principal="$(awk 'NF {print $1; exit}' "$allowed_signers")"
+          if [ -z "$principal" ]; then
+            echo "::error::RELEASE_SIGNING_PUBKEY does not contain an allowed_signers principal"
+            exit 1
+          fi
+
+          derived="$(awk '{$1=""; sub(/^[[:space:]]+/, ""); print; exit}' "$allowed_signers")"
+          actual="$(tr -d '\n' < "$pub_file")"
+          if [ "$derived" != "$actual" ]; then
+            echo "::error::RELEASE_SIGNING_PUBKEY does not match RELEASE_SIGNING_PRIVATE_KEY"
+            exit 1
+          fi
+
+          git config gpg.format ssh
+          git config user.signingkey "$pub_file"
+          git config gpg.ssh.allowedSignersFile "$allowed_signers"
+          git config user.name "github-actions[bot]"
+          git config user.email "$principal"
+
+      - name: Compute the next patch version
+        id: release
+        run: |
+          set -euo pipefail
+          current="$(tr -d '[:space:]' < VERSION)"
+          base="${current%-dev}"
+          semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if ! [[ "$base" =~ $semver ]]; then
+            echo "::error::VERSION '$current' is not a semver version"
+            exit 1
+          fi
+          major="${BASH_REMATCH[1]}"
+          minor="${BASH_REMATCH[2]}"
+          patch="${BASH_REMATCH[3]}"
+          next="${major}.${minor}.$((patch + 1))"
+          tag="v${next}"
+          if git rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+            echo "::error::tag $tag already exists"
+            exit 1
+          fi
+          printf 'version=%s\n' "$next" >> "$GITHUB_OUTPUT"
+          printf 'tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+          echo "Next release: $tag"
+
+      - name: Update VERSION, synced pins and CHANGELOG
+        env:
+          VERSION_NEW: ${{ steps.release.outputs.version }}
+          TAG: ${{ steps.release.outputs.tag }}
+          COMMIT_SUBJECT: ${{ github.event.head_commit.message }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$VERSION_NEW" > VERSION
+          bash scripts/sync-versions.sh
+          bash scripts/sync-versions.sh --check
+
+          export TAG
+          export COMMIT_SUBJECT
+          python3 - <<'PY'
+          import os
+          from datetime import datetime, timezone
+          from pathlib import Path
+
+          tag = os.environ["TAG"]
+          subject = (os.environ.get("COMMIT_SUBJECT") or "").splitlines()[0].strip()
+          if not subject:
+              subject = "Dependabot dependency update"
+          today = datetime.now(timezone.utc).date().isoformat()
+          entry = (
+              f"## [{tag}] — {today}\n"
+              "\n"
+              "### Changed\n"
+              "\n"
+              f"- Dependabot: {subject}\n"
+          )
+
+          path = Path("CHANGELOG.md")
+          text = path.read_text()
+          marker = "## [Unreleased]\n"
+          if marker not in text:
+              raise SystemExit("CHANGELOG.md has no [Unreleased] section")
+          idx = text.index(marker) + len(marker)
+          rest = text[idx:].lstrip("\n")
+          path.write_text(text[:idx] + "\n" + entry + "\n" + rest)
+          PY
+
+      - name: Commit, sign, verify and push the release
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git add CHANGELOG.md VERSION adapters/*/go.mod scripts/consumer-smoke.sh
+          if git diff --cached --quiet; then
+            echo "::error::release preparation produced no changes"
+            exit 1
+          fi
+          git commit -m "chore: prepare release $TAG"
+          git tag -s -a "$TAG" -m "Release $TAG"
+          bash scripts/verify-release-tag.sh "$TAG"
+          git push origin "HEAD:main"
+          git push origin "refs/tags/$TAG"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_AUTOMATION_TOKEN || github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/release-notes.md"
+          awk -v tag="$TAG" '
+            index($0, "## [" tag "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > "$notes"
+          gh release create "$TAG" --title "$TAG" --notes-file "$notes" --verify-tag

@@ -1,8 +1,10 @@
 # Releasing libauth
 
 This document describes the manual steps a maintainer takes to cut a new release.
-Tagging and flipping the repository public are **deliberate manual actions** — they are
-not automated by CI.
+Feature releases and adapter tags remain **deliberate manual actions**; merged Dependabot
+dependency updates are an exception and are cut automatically as a core patch release (see
+[Automated Dependabot releases](#automated-dependabot-releases)). Flipping the repository public
+is always manual.
 
 ---
 
@@ -408,6 +410,37 @@ simplest mental model while the adapter tracks core 1:1.
 
 ---
 
+## Automated Dependabot releases
+
+Dependabot configuration lives in [`.github/dependabot.yml`](.github/dependabot.yml):
+
+- Version updates wait a **3-day cooldown** after an upstream release (`cooldown.default-days: 3`).
+- Security updates bypass cooldown entirely, so they open immediately (0-day cooldown).
+
+Two workflows automate dependency maintenance:
+
+1. [`.github/workflows/dependabot-auto-merge.yml`](.github/workflows/dependabot-auto-merge.yml)
+   enables GitHub auto-merge (squash) on Dependabot pull requests. The PR merges once the required
+   status checks on `main` pass, so the branch protection rule above must be configured and the
+   repository setting **Allow auto-merge** must be enabled.
+2. [`.github/workflows/dependabot-release.yml`](.github/workflows/dependabot-release.yml) runs after
+   a `build(deps...)` commit lands on `main`. It bumps the patch version in `VERSION`, runs
+   `scripts/sync-versions.sh` to update the adapter `require` pins and `CORE_VERSION`, moves
+   `CHANGELOG.md` `[Unreleased]` to the dated release section, commits, creates and verifies the
+   signed annotated core tag `vX.Y.Z`, pushes the commit and tag, and creates the GitHub release.
+   The `release` event in turn triggers `attest-release.yml` to generate and attest the SBOMs.
+   Adapter tags (`adapters/pgx/vX.Y.Z`, `adapters/otel/vX.Y.Z`) stay manual.
+
+Required repository configuration for the release workflow:
+
+- Secret **`RELEASE_SIGNING_PRIVATE_KEY`**: the unencrypted SSH private key for the release signing
+  key described in Step 5.
+- Secret **`RELEASE_SIGNING_PUBKEY`**: the matching `allowed_signers` line, already required by
+  `release-verify.yml`; its principal is used as the tagger identity.
+- Optional secret **`RELEASE_AUTOMATION_TOKEN`**: a maintainer token allowed to bypass branch
+  protection and the tag ruleset. Without it the workflow uses `GITHUB_TOKEN`, which only works if
+  the rulesets permit GitHub Actions to push to `main` and create `v*` tags.
+
 ## Flipping the repository public
 
 When the repository is ready to go public, the maintainer performs this step **manually**
@@ -460,6 +493,10 @@ key (see "Verifying a release" in `SECURITY.md`) so the gate can verify SSH or O
 Without it the gate can only verify keyless Sigstore tags and will say so. The key is a secret rather
 than a committed file on purpose: anyone able to push to the default branch could otherwise replace a
 committed trusted key and the gate would accept their signature.
+
+For automated Dependabot patch releases, also set **`RELEASE_SIGNING_PRIVATE_KEY`** to the
+unencrypted private key, allow GitHub Actions (or the `RELEASE_AUTOMATION_TOKEN` identity) to create
+`v*` tags in the ruleset above, and enable **Allow auto-merge** in repository settings.
 
 ---
 

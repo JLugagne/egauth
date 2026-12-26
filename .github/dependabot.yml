@@ -4,18 +4,28 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # Version updates wait 3 days after a release. Security updates are not subject to
+    # cooldown, so they are opened immediately (0-day cooldown).
+    cooldown:
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/adapters/pgx"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
 
   - package-ecosystem: "gomod"
     directory: "/adapters/otel"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 3
